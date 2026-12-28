@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs'
-import { describe, expect, it } from 'vitest'
+import { runInNewContext } from 'node:vm'
+import { describe, expect, it, vi } from 'vitest'
 
 /**
  * PWA 的三个零件散在不同位置（public/ 的 manifest 与 sw.js、根目录的 index.html、
@@ -23,10 +24,19 @@ describe('PWA 配置', () => {
     expect(manifest.icons.length).toBeGreaterThan(0)
   })
 
-  it('manifest 里声明的图标文件真实存在', () => {
+  it('安装图标尺寸和 PNG 实际尺寸一致，覆盖桌面和手机', () => {
+    expect(manifest.icons).toEqual(expect.arrayContaining([
+      expect.objectContaining({ sizes: '192x192', purpose: 'any' }),
+      expect.objectContaining({ sizes: '512x512', purpose: 'any' }),
+      expect.objectContaining({ sizes: '512x512', purpose: 'maskable' }),
+    ]))
     for (const icon of manifest.icons) {
-      expect(() => read(`public/${icon.src.replace('./', '')}`), `图标 ${icon.src} 不存在`).not.toThrow()
+      const png = readFileSync(new URL('public/' + icon.src, repoRoot))
+      expect(png.toString('ascii', 1, 4)).toBe('PNG')
+      expect(`${png.readUInt32BE(16)}x${png.readUInt32BE(20)}`).toBe(icon.sizes)
     }
+    expect(indexHtml).toContain('href="/icons/apple-touch-icon.png"')
+    expect(readFileSync(new URL('public/icons/apple-touch-icon.png', repoRoot)).readUInt32BE(16)).toBe(180)
   })
 
   it('index.html 引用了 manifest 并声明了 theme-color', () => {
@@ -49,5 +59,46 @@ describe('PWA 配置', () => {
   it('只在生产构建注册 Service Worker，避免干扰 Vite HMR', () => {
     expect(mainTsx).toContain("navigator.serviceWorker.register('/sw.js')")
     expect(mainTsx).toMatch(/import\.meta\.env\.PROD\s+&&\s+'serviceWorker' in navigator/)
+  })
+})
+
+describe('弱网启动', () => {
+  function boot() {
+    const window = new EventTarget()
+    const page = new Map()
+    const documentElement = {
+      setAttribute: (key: string, value: string) => page.set(key, value),
+      removeAttribute: (key: string) => page.delete(key),
+    }
+    const script = indexHtml.match(/<script>([\s\S]*?)<\/script>/)![1]
+    runInNewContext(script, { window, document: { documentElement }, setTimeout, clearTimeout })
+    return { window, status: () => page.get('data-boot') }
+  }
+
+  it('等待 8 秒后显示重试，应用就绪后取消提示和计时器', () => {
+    vi.useFakeTimers()
+    try {
+      const { window, status } = boot()
+      vi.advanceTimersByTime(7999)
+      expect(status()).toBeUndefined()
+      vi.advanceTimersByTime(1)
+      expect(status()).toBe('slow')
+      window.dispatchEvent(new Event('app-ready'))
+      window.dispatchEvent(new Event('unhandledrejection'))
+      expect(status()).toBeUndefined()
+      const fast = boot()
+      fast.window.dispatchEvent(new Event('app-ready'))
+      vi.advanceTimersByTime(10000)
+      expect(fast.status()).toBeUndefined()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('启动脚本报错时无需等待超时', () => {
+    const { window, status } = boot()
+    window.dispatchEvent(new Event('error'))
+    expect(status()).toBe('failed')
+    expect(indexHtml).toContain('重新加载')
   })
 })

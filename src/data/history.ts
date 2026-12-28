@@ -13,7 +13,9 @@ export function loadHistory(): HistoryEntry[] {
     const raw = localStorage.getItem(STORAGE_KEY)
     if (!raw) return []
     const parsed = JSON.parse(raw)
-    return Array.isArray(parsed) ? parsed.slice(0, MAX_ENTRIES) : []
+    return Array.isArray(parsed) ? parsed.filter(entry =>
+      typeof entry?.id === 'string' && entry.id && Number.isFinite(entry.ts)
+    ).slice(0, MAX_ENTRIES) : []
   } catch {
     return []
   }

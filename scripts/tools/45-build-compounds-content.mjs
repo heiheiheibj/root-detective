@@ -7,7 +7,7 @@
  * 为什么单独一份、不并进 words-index.json：
  *   词根词库的词要进拼词游戏，必须有字面义/隐喻义/干扰项/例句等九个字段（见 40-assemble.mjs），
  *   而分片下标又和 words 数组顺序死绑（DETAIL_SHARD_SIZE=85）。复合词只有「音标 + 释义 + 两段拼法」，
- *   硬塞进去会让学习流程缺字段、分片全表重切。所以它是独立的只读展示层，懒加载，不参与游戏与搜索命中排行。
+ *   硬塞进去会让学习流程缺字段、分片全表重切。所以它是独立的内容层，供拼合练习和搜索共用。
  *
  * 用法：npm run compounds:build（等同 node scripts/tools/45-build-compounds-content.mjs）
  * 产出：src/domain/content/compounds.json（进仓库，构建时不需要 sqlite）

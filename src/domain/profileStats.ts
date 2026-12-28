@@ -1,4 +1,4 @@
-import { getLevelInfo, getMasteredRootCount, getReviewQueue, getStabilityBand, getWorldUnlockStatus, getCurrentStreak, migrationRate } from './logic'
+import { dueWords, getLevelInfo, getMasteredRootCount, getReviewQueue, getStabilityBand, getWorldUnlockStatus, getCurrentStreak, migrationRate } from './logic'
 import { worlds } from './data'
 import type { PlayerProfile, StabilityBandKey } from './types'
 
@@ -19,6 +19,7 @@ export interface ProfileStats {
   masteredRoots: number
   migrationRatePercent: number
   reviewQueueCount: number
+  wordReviewCount: number
   weakCount: number
   worldsTotal: number
   worldsUnlocked: number
@@ -29,7 +30,8 @@ export interface ProfileStats {
 export function deriveStats(profile: PlayerProfile): ProfileStats {
   const levelInfo = getLevelInfo(profile.xp)
   const bandCounts: Record<StabilityBandKey, number> = { building: 0, reviewing: 0, transferring: 0, mastered: 0 }
-  for (const item of profile.progress) bandCounts[getStabilityBand(item.stability).key] += 1
+  const touched = profile.progress.filter(p => p.state !== 'new')
+  for (const item of touched) bandCounts[getStabilityBand(item.stability).key] += 1
   return {
     level: levelInfo.level,
     levelTitle: levelInfo.title,
@@ -39,10 +41,11 @@ export function deriveStats(profile: PlayerProfile): ProfileStats {
     levelProgressPercent: levelInfo.progressPercent,
     currentStreak: getCurrentStreak(profile.activityDays),
     wordsCompleted: profile.completedWordIds.length,
-    rootsTouched: profile.progress.length,
+    rootsTouched: touched.length,
     masteredRoots: getMasteredRootCount(profile.progress),
     migrationRatePercent: Math.round(migrationRate(profile.progress) * 100),
     reviewQueueCount: getReviewQueue(profile.progress).length,
+    wordReviewCount: dueWords(profile).length,
     weakCount: profile.mistakeWordIds.length,
     worldsTotal: worlds.length,
     worldsUnlocked: worlds.filter((world) => getWorldUnlockStatus(world, profile).unlocked).length,

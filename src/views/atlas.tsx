@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { PlayerProfile, ReviewProgress, WordCore } from '../domain/types'
 import { contentRepository } from '../data/repositories'
-import { getLevelInfo, getMasteredRootCount, getRootId, getWorldUnlockStatus, migrationRate } from '../domain/logic'
-import { lookupDict, type DictEntry } from '../data/dictionary'
+import { getLevelInfo, getMasteredRootCount, getReviewQueue, getRootId, getWorldUnlockStatus, migrationRate } from '../domain/logic'
+import { Lookup } from './lookup'
+import { useStudy } from './studyContext'
+import { displayWord, simpleItems, wordKey } from '../domain/catalog'
 import { canOpenAsRoot, compoundWordsForPart, getCompoundState, loadCompoundData, searchCompoundWords, type CompoundWord } from '../domain/compounds'
 
 const { getMorpheme, worlds, words, wordsByRoot } = contentRepository
@@ -23,10 +25,11 @@ export function searchAllWords(query: string, limit = 80) {
   return words
     .filter(
       (word) =>
-        word.word.toLowerCase().includes(q) ||
+        word.word.toLowerCase().includes(q) || displayWord(word.word).includes(q) ||
         word.modernMeaningCn.includes(raw) ||
         word.parts.some((part) => getMorpheme(part.morphemeId).meaningCn.toLowerCase().includes(q)),
     )
+    .sort((a,b) => Number(wordKey(b.word) === q) - Number(wordKey(a.word) === q))
     .slice(0, limit)
 }
 
@@ -53,89 +56,6 @@ function highlight(text: string, query: string): ReactNode {
 }
 
 /**
- * 兜底词典面板：词根词库里查不到时，调 /Dict.aspx 拿这个词的音标与释义。
- * 先精确查；查不到再给前缀建议。接口不可用（如本地 dev）时静默提示「没找到」。
- */
-export function DictionaryLookup({ query, sound, onPartClick }: {
-  query: string
-  sound?: { canSpeak(): boolean; speak(text: string, lang?: string): boolean }
-  onPartClick?: (part: string) => void
-}) {
-  const trimmed = query.trim()
-  const [entry, setEntry] = useState<DictEntry | null>(null)
-  const [suggestions, setSuggestions] = useState<DictEntry[]>([])
-  const [loading, setLoading] = useState(false)
-
-  useEffect(() => {
-    let alive = true
-    if (!trimmed) { setEntry(null); setSuggestions([]); setLoading(false); return }
-    setLoading(true)
-    void (async () => {
-      const result = await lookupDict(trimmed)
-      if (!alive) return
-      setEntry(result.entry)
-      setSuggestions(result.suggestions)
-      setLoading(false)
-    })()
-    return () => { alive = false }
-  }, [trimmed])
-
-  if (!trimmed) return null
-  if (loading) return <p className="dict-hint">正在查词典…</p>
-
-  if (entry) {
-    return (
-      <div className="dict-card">
-        <div className="dict-head">
-          <strong>{entry.word}</strong>
-          {sound?.canSpeak() && (
-            <button type="button" className="row-speaker" onClick={() => sound.speak(entry.word)} aria-label={`朗读 ${entry.word}`} title="听发音">🔊</button>
-          )}
-        </div>
-        {entry.phonetic && <span className="phonetic">/{entry.phonetic}/</span>}
-        <p className="dict-meaning">{entry.meaning}</p>
-        {entry.compound && (
-          <p className="dict-compound">
-            <span className="dict-method-chip">复合词拆解</span>{' '}
-            {entry.compound.parts.map((part, i) => (
-              <span key={part}>
-                {i > 0 && <span className="dict-compound-plus"> + </span>}
-                <button type="button" className="dict-compound-part" onClick={() => onPartClick?.(part)}>{part}</button>
-              </span>
-            ))}
-          </p>
-        )}
-        <small className="dict-note">词根词库里没有这个词。上面若有拆解，那是按「复合词」（两个独立单词拼成）来看的，不是词根。</small>
-      </div>
-    )
-  }
-
-  if (suggestions.length > 0) {
-    return (
-      <div className="dict-card">
-        <p className="dict-hint">词根词库里没有「{trimmed}」，你是不是想找：</p>
-        <ul className="dict-suggest">
-          {suggestions.map((item) => (
-            <li key={item.word}>
-              <span className="dict-suggest-word">
-                <strong>{item.word}</strong>
-                {sound?.canSpeak() && (
-                  <button type="button" className="row-speaker" onClick={() => sound.speak(item.word)} aria-label={`朗读 ${item.word}`} title="听发音">🔊</button>
-                )}
-              </span>
-              {item.phonetic && <span className="phonetic">/{item.phonetic}/</span>}
-              <span className="dict-suggest-mean">{item.meaning}</span>
-            </li>
-          ))}
-        </ul>
-      </div>
-    )
-  }
-
-  return <p className="dict-hint">词根词库和词典里都没找到「{trimmed}」，检查一下拼写？</p>
-}
-
-/**
  * 复合词数据是懒加载的（content/compounds.json，238 KB，单独 chunk）：
  * 打开词根详情、或搜索命中复合词时才拉，拉不到就当作没有这一层，绝不挡住主流程。
  * 返回「是否已结算」，未结算时页面上给一行加载提示。
@@ -153,7 +73,7 @@ function useCompoundData(active = true) {
 
 /**
  * 复合词表：两个独立单词拼成的词（eyeball = eye + ball）。
- * 列和词根表对齐（单词 / 怎么拼 / 意思），但不给「学习」入口——这些词没有学习字段，不进拼词游戏。
+ * 列和词根表对齐（单词 / 怎么拼 / 意思），从这里也可直接开始拼合练习。
  * 拼法里的零件若自己也有词根页（如 ballroom 的 room），点它就能跳过去。
  */
 export function CompoundWordsTable({ entries, onOpenRoot, sound, query = '' }: {
@@ -162,11 +82,12 @@ export function CompoundWordsTable({ entries, onOpenRoot, sound, query = '' }: {
   sound?: { canSpeak(): boolean; speak(text: string, lang?: string): boolean }
   query?: string
 }) {
+  const { catalog, start, completed } = useStudy()
   return (
     <div className="table-scroll">
       <table className="root-words compound-words">
         <thead>
-          <tr><th>单词</th><th>复合词拆解</th><th>词典释义</th></tr>
+          <tr><th>单词</th><th>复合词拆解</th><th>词典释义</th><th aria-label="操作" /></tr>
         </thead>
         <tbody>
           {entries.map((entry) => (
@@ -201,6 +122,11 @@ export function CompoundWordsTable({ entries, onOpenRoot, sound, query = '' }: {
                 </div>
               </td>
               <td className="cell-def" data-label="词典释义">{highlight(entry.meaning, query)}</td>
+              <td className="cell-action" data-label="学习">
+                <button className="inline-action" onClick={() => start(catalog.exact(entry.word) ?? { ...entry, id: entry.word })}>
+                  {completed.has(entry.word) ? '再练' : '练习'} →
+                </button>
+              </td>
             </tr>
           ))}
         </tbody>
@@ -231,6 +157,7 @@ export function RootWordsTable({ words, onStudyWord, query = '', sound, complete
         <tbody>
           {words.map((word) => {
             const { surfaces, meanings } = describeWordParts(word)
+            const label = displayWord(word.word)
             const splitNodes: ReactNode[] = []
             meanings.forEach((meaning, index) => {
               if (index > 0) {
@@ -262,13 +189,14 @@ export function RootWordsTable({ words, onStudyWord, query = '', sound, complete
               >
                 <td className="cell-word">
                   <span className="word-line">
-                    <strong>{highlight(word.word, query)}</strong>
+                    <strong>{highlight(label, query)}</strong>
                     {sound?.canSpeak() && (
                       <button
                         type="button"
                         className="row-speaker"
-                        onClick={(event) => { event.stopPropagation(); sound.speak(word.word) }}
-                        aria-label={`朗读 ${word.word}`}
+                        onClick={(event) => { event.stopPropagation(); sound.speak(label) }}
+                        onKeyDown={event => event.stopPropagation()}
+                        aria-label={`朗读 ${label}`}
                         title="听发音"
                       >🔊</button>
                     )}
@@ -349,7 +277,7 @@ function RootDetailView({ rootId, onBack, onOpenRoot, onStudyWord, sound, comple
   const query = filter.trim().toLowerCase()
   const raw = filter.trim()
   const visible = query
-    ? wordCores.filter((word) => word.word.toLowerCase().includes(query) || word.modernMeaningCn.includes(raw))
+    ? wordCores.filter((word) => word.word.toLowerCase().includes(query) || displayWord(word.word).includes(query) || word.modernMeaningCn.includes(raw))
     : wordCores
   const visibleCompounds = query
     ? compoundWords.filter((entry) => entry.word.toLowerCase().includes(query) || entry.meaning.includes(raw) || entry.parts.some((part) => part.includes(query)))
@@ -390,7 +318,7 @@ function RootDetailView({ rootId, onBack, onOpenRoot, onStudyWord, sound, comple
         onChange={(event) => setFilter(event.target.value)}
         aria-label="筛选当前词根的单词"
       />
-      <p className="root-hint">没那么多时间玩拼词？直接点任意一行把这个词学掉——这是和拼词游戏并行的另一条线。</p>
+      <p className="root-hint">点任意一行开始练习，学完可以回到这里。</p>
       <RootWordsTable words={visible} onStudyWord={(id) => onStudyWord(id)} sound={sound} completedWordIds={completedWordIds} highlightWordId={highlightWordId} />
       {!compoundReady && <p className="root-hint">正在整理含 {rootLabel} 的复合词…</p>}
       {visibleCompounds.length > 0 && (
@@ -400,7 +328,7 @@ function RootDetailView({ rootId, onBack, onOpenRoot, onStudyWord, sound, comple
             <span className="compound-count">{visibleCompounds.length} 个</span>
           </div>
           <p className="root-hint">
-            这些词是两个独立单词拼成的（不是词根），所以不进拼词游戏；但拆开看一样能帮你记住拼写。释义取自词典，只作参考。
+            把两个部分拼起来，再猜一猜完整的词义。
           </p>
           <CompoundWordsTable entries={visibleCompounds} onOpenRoot={onOpenRoot} sound={sound} query={raw} />
         </section>
@@ -426,14 +354,9 @@ export function AtlasView({ profile, progressByRoot, selectedRootId, onSelectRoo
   const levelInfo = getLevelInfo(profile.xp)
   const mastered = getMasteredRootCount(profile.progress)
   const rate = Math.round(migrationRate(profile.progress) * 100)
-  const overdue = profile.progress.filter((item) => item.state === 'learning' || (item.dueAt !== null && new Date(item.dueAt).getTime() <= Date.now())).length
+  const overdue = getReviewQueue(profile.progress).length
 
   const trimmed = committedQuery.trim()
-  const searchResults = useMemo(() => searchAllWords(committedQuery, 50), [committedQuery])
-  // 只在真正要用时才拉复合词数据：地图列表页不预取（90 KB gzip），免得多下一份用户可能不看的包
-  const compoundReady = useCompoundData(trimmed !== '')
-  const compoundResults = useMemo(() => (compoundReady ? searchCompoundWords(committedQuery, 50) : []), [compoundReady, committedQuery])
-
   const study = (wordId: string) => onStudyWord?.(wordId)
 
   if (selectedRootId) {
@@ -441,29 +364,9 @@ export function AtlasView({ profile, progressByRoot, selectedRootId, onSelectRoo
   }
 
   if (trimmed) {
-    return (
-      <section className="page-section atlas-page">
-        <button type="button" className="back-link" onClick={() => { setInputValue(''); setCommittedQuery('') }}>← 返回词根地图</button>
-        <div className="section-heading">
-          <div>
-            <h2>搜索「{trimmed}」</h2>
-            <p>{searchHint(searchResults.length, compoundResults.length)}</p>
-          </div>
-        </div>
-        {searchResults.length > 0 && <SearchResults query={committedQuery} words={searchResults} onOpenRoot={onSelectRoot} onStudyWord={(id) => study(id)} limit={50} sound={sound} completedWordIds={completedWordIds} />}
-        {compoundResults.length > 0 && (
-          <section className="compound-block">
-            <div className="compound-head">
-              <h3>复合词命中</h3>
-              <span className="compound-count">{compoundResults.length} 个</span>
-            </div>
-            <p className="root-hint">两个独立单词拼成的词，不进拼词游戏；拆开看帮你记拼写。释义取自词典，只作参考。</p>
-            <CompoundWordsTable entries={compoundResults} onOpenRoot={onSelectRoot} sound={sound} query={committedQuery} />
-          </section>
-        )}
-        {searchResults.length === 0 && compoundResults.length === 0 && <DictionaryLookup query={committedQuery} sound={sound} onPartClick={(p) => { setInputValue(p); setCommittedQuery(p) }} />}
-      </section>
-    )
+    return <SearchView query={trimmed} onBack={() => { setInputValue(''); setCommittedQuery('') }}
+      onOpenRoot={onSelectRoot} onStudyWord={study} sound={sound} completedWordIds={completedWordIds}
+      onPartClick={p => { setInputValue(p); setCommittedQuery(p) }} />
   }
 
   return (
@@ -551,45 +454,33 @@ export function SearchView({ query, onBack, onOpenRoot, onStudyWord, sound, comp
   completedWordIds?: ReadonlySet<string>
   onPartClick?: (part: string) => void
 }) {
-  const trimmed = query.trim()
-  const results = searchAllWords(query)
-  const rootCount = new Set(results.map((word) => getRootId(word, getMorpheme))).size
+  const { catalog, start } = useStudy()
+  const q = wordKey(query)
+  const exact = catalog.exact(q)
+  const featured = useMemo(() => new Set(exact ? [exact.id, ...catalog.related(exact).map(item => item.id)] : []), [catalog, exact])
   const compoundReady = useCompoundData()
-  const compoundResults = useMemo(() => (compoundReady ? searchCompoundWords(query, 50) : []), [compoundReady, query])
-  return (
-    <section className="page-section atlas-page">
-      <button type="button" className="back-link" onClick={onBack}>← 返回</button>
-      <div className="section-heading">
-        <div>
-          <h2>搜索「{trimmed}」</h2>
-          <p>{results.length > 0 ? `命中 ${results.length} 个单词，分属 ${rootCount} 个词根。点任意一行直接把这个词学掉；也可以点组头的链接看该词根的全部单词。` : ''}{compoundResults.length > 0 ? `另有 ${compoundResults.length} 个复合词命中。` : ''}{results.length === 0 && compoundResults.length === 0 ? '词根词库里没有这个词，下面是词典结果。' : ''}</p>
-        </div>
-      </div>
-      {results.length > 0 && <SearchResults query={query} words={results} onOpenRoot={onOpenRoot} onStudyWord={onStudyWord} sound={sound} completedWordIds={completedWordIds} />}
-      {compoundResults.length > 0 && (
-        <section className="compound-block">
-          <div className="compound-head">
-            <h3>复合词命中</h3>
-            <span className="compound-count">{compoundResults.length} 个</span>
-          </div>
-          <p className="root-hint">两个独立单词拼成的词，不进拼词游戏；拆开看帮你记拼写。释义取自词典，只作参考。</p>
-          <CompoundWordsTable entries={compoundResults} onOpenRoot={onOpenRoot} sound={sound} query={query} />
-        </section>
-      )}
-      {results.length === 0 && compoundResults.length === 0 && (
-        <DictionaryLookup query={query} sound={sound} onPartClick={onPartClick} />
-      )}
-    </section>
-  )
-}
-
-/** 搜索说明文字：词库命中 / 复合词命中 / 两边都没有（那就走词典兜底）三种情况。 */
-function searchHint(libraryHits: number, compoundHits: number): string {
-  const parts: string[] = []
-  if (libraryHits > 0) parts.push(`词根词库命中 ${libraryHits} 个单词，点任意一行直接把这个词学掉`)
-  if (compoundHits > 0) parts.push(`另有 ${compoundHits} 个复合词命中`)
-  if (parts.length === 0) return '词根词库里没有这个词，下面是词典结果。'
-  return `${parts.join('；')}。`
+  const results = useMemo(() => searchAllWords(query, 90).filter(w => !featured.has(w.id)).slice(0,80), [query, featured])
+  const compoundResults = useMemo(() => compoundReady ? searchCompoundWords(q, 60).filter(w => !featured.has(w.word)).slice(0,50) : [], [compoundReady, q, featured])
+  const simple = useMemo(() => q ? simpleItems.filter(w => !featured.has(w.id) && (w.id.includes(q) || w.meaning.includes(q))).slice(0,24) : [], [q, featured])
+  const hasMatches = !!(results.length || compoundResults.length || simple.length)
+  return <section className="page-section atlas-page">
+    <button type="button" className="back-link" onClick={onBack}>← 返回</button>
+    <div className="section-heading"><h2>搜索「{query.trim()}」</h2></div>
+    <Lookup key={q} query={query.trim()} hasMatches={hasMatches} openRoot={onOpenRoot} search={onPartClick} />
+    {hasMatches && <h3 className="partial-heading">其他匹配</h3>}
+    {results.length > 0 && <SearchResults query={query} words={results} onOpenRoot={onOpenRoot} onStudyWord={onStudyWord} sound={sound} completedWordIds={completedWordIds} />}
+    {simple.length > 0 && <section className="compound-block">
+      <h3>整词练习</h3>
+      <div className="related-list">{simple.map(item => <button type="button" key={item.id} className="related-item" onClick={() => start(item)}>
+        <strong>{highlight(item.word, query)}{completedWordIds?.has(item.id) && ' ✓'}</strong>
+        <small>{highlight(item.meaning, query)}</small>
+      </button>)}</div>
+    </section>}
+    {compoundResults.length > 0 && <section className="compound-block">
+      <h3>复合词</h3>
+      <CompoundWordsTable entries={compoundResults} onOpenRoot={onOpenRoot} sound={sound} query={query} />
+    </section>}
+  </section>
 }
 
 function getStabilityBandLabel(stability: number): string {

@@ -22,9 +22,9 @@ export default class ErrorBoundary extends Component<{ children: ReactNode }, { 
     if (!this.state.error) return this.props.children
     return <div className="crash-screen" role="alert">
       <div className="empty-state">
-        <span className="eyebrow">出了点问题</span>
-        <h3>页面没能画出来</h3>
-        <p>{this.state.error.message || '未知错误'}</p>
+        <span className="eyebrow">词根背单词</span>
+        <h3>页面打开失败</h3>
+        <p>请检查网络后重新加载。如果在微信里反复卡住，可点右上角「…」，在浏览器中打开。</p>
         <button className="primary-button" onClick={() => window.location.reload()}>重新加载</button>
       </div>
     </div>

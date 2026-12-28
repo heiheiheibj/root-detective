@@ -9,7 +9,34 @@ import react from '@vitejs/plugin-react'
 const nodeEnv = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env
 const isTest = nodeEnv?.VITEST === 'true' || nodeEnv?.NODE_ENV === 'test'
 export default defineConfig({
-  plugins: isTest ? [] : [react()],
+  plugins: isTest ? [] : [react(), {
+    name: 'offline-app',
+    apply: 'build',
+    enforce: 'post',
+    // 外部样式下载期间允许浏览器先画出内联启动页，main.tsx 在样式就绪后切换。
+    transformIndexHtml(html) {
+      return html.replaceAll('<link rel="stylesheet"', `<link rel="stylesheet" media="print" data-app-css onload="this.media='all'"`)
+    },
+    async generateBundle(_, bundle) {
+      // dist 里可能保留上次发布的文件。只取这次构建的产物，包含动态 import 的词条详情。
+      const assets = Object.keys(bundle).filter(name => /\.(js|css)$/.test(name)).sort()
+      const worker = await this.fs.readFile('public/sw.js', { encoding: 'utf8' })
+      this.emitFile({
+        type: 'asset',
+        fileName: 'sw.js',
+        source: worker
+          .replace("const CACHE_VERSION = 'dev'", `const CACHE_VERSION = 'v${Date.now().toString(36)}'`)
+          .replace('const BUILD_ASSETS = []', `const BUILD_ASSETS = ${JSON.stringify(assets)}`),
+      })
+    },
+  }],
+  // 避开常用的 5173，开发和预览默认使用独立端口。
+  server: {
+    port: 5180,
+  },
+  preview: {
+    port: 5180,
+  },
   // dist 是「前端成品 + 词典接口」的 IIS 站点根：构建产物写进 dist，
   // 但 dist 里同时有 bin/(dll 会被 IIS 占用锁定)、App_Data/、Dict.aspx 等接口文件。
   // 若让 Vite 清空 dist，删 bin 会失败并导致整个构建中止（前端不产出）——所以禁用它。

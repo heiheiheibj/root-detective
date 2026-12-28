@@ -79,13 +79,29 @@ export interface SessionStats {
   currentStreak: number
 }
 
+export interface StudyItem {
+  id: string
+  word: string
+  phonetic: string
+  meaning: string
+  parts?: [string, string]
+}
+
+export interface WordMemory {
+  streak: number
+  lastCorrectDay: string | null
+  dueAt: string
+}
+
 export interface PlayerProfile {
   version: number
   xp: number
   insightPoints: number
   progress: ReviewProgress[]
   completedWordIds: string[]
-  /** 答错过的单词 id（去重）。用于「错词本 / 待巩固」入口，学对一次即移出。 */
+  /** 旧存档没有这两项。只为实际打开的词典词和复合词保存离线副本。 */
+  savedWords?: Record<string, StudyItem>
+  wordMemory?: Record<string, WordMemory>
   mistakeWordIds: string[]
   activityDays: string[]
   onboardingCompleted: boolean

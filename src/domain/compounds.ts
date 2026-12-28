@@ -3,7 +3,7 @@
  *
  * 和「词根词库」是两套东西，别混：
  *   - 词根词库（content/words.json）里的词要进拼词游戏，有字面义/隐喻义/干扰项/例句等九个字段；
- *   - 复合词只有「音标 + 词典释义 + 两段拼法」，不进游戏、不占分词片，只在词根地图里补一列
+ *   - 复合词只有「音标 + 词典释义 + 两段拼法」，独立进入拼合练习，不占主库分片，同时在词根地图里补一列
  *     「含这个零件的复合词」，让人多一条记拼写的线索。
  *
  * 数据由 scripts/tools/45-build-compounds-content.mjs 从 App_Data/dict.db 的 compounds 表导出，
@@ -99,6 +99,11 @@ export function compoundWordsForPart(partId: string): CompoundWord[] {
   return list
 }
 
+export function allCompoundWords(): CompoundWord[] {
+  const library = getLibraryWords()
+  return data?.words.filter(row => !library.has(row[0])).map(toWord) ?? []
+}
+
 /** 搜复合词：词形或释义命中即可（与词库搜索的匹配口径一致，词库那边还多一层词素含义）。 */
 export function searchCompoundWords(query: string, limit = 50): CompoundWord[] {
   const q = query.trim().toLowerCase()
@@ -106,8 +111,11 @@ export function searchCompoundWords(query: string, limit = 50): CompoundWord[] {
   const raw = query.trim()
   const library = getLibraryWords()
   const hits: CompoundWord[] = []
+  const exact = data.words.find(row => row[0] === q && !library.has(q))
+  if (exact && limit > 0) hits.push(toWord(exact))
   for (const row of data.words) {
-    if (library.has(row[0])) continue // 词库里的词走 SearchResults，这里不重复
+    if (hits.length >= limit) break
+    if (row === exact || library.has(row[0])) continue // 词库里的词走 SearchResults，这里不重复
     if (row[0].includes(q) || row[2].includes(raw)) {
       hits.push(toWord(row))
       if (hits.length >= limit) break

@@ -185,12 +185,13 @@ describe('applyIncorrectAttempt', () => {
 })
 
 describe('applyCompletedCase', () => {
-  it('学对后把该词移出错词本，其余保留', () => {
+  it('错词独立答对第一天仍需跨日巩固，其余保留', () => {
     const word = makeWord(3)
     const base = profileWith([createRootProgress(rootId)])
     base.mistakeWordIds = [word.id, 'other-mistake']
     const { profile } = applyCompletedCase(base, { id: 'r', wordId: word.id, rootId, mode: 'compiler', wasNewWord: true, hadMistake: false, startedStability: 0 }, word, getMorpheme)
-    expect(profile.mistakeWordIds).not.toContain(word.id)
+    expect(profile.mistakeWordIds).toContain(word.id)
+    expect(profile.wordMemory?.[word.id].streak).toBe(1)
     expect(profile.mistakeWordIds).toContain('other-mistake')
   })
 })

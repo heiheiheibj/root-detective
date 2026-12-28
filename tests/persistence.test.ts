@@ -1,8 +1,21 @@
 import { describe, expect, it } from 'vitest'
 import { createInitialProfile, createRootProgress, rootMorphemes, words } from '../src/domain/data'
-import { loadProfile, normalizeProfile, serializeProfile } from '../src/domain/persistence'
+import { loadProfile, normalizeProfile, parseProfileBackup, serializeProfile } from '../src/domain/persistence'
 
 describe('档案持久化', () => {
+  it('手动导入拒绝损坏、缺字段或版本错误的备份，不用空档覆盖原进度', () => {
+    const source = createInitialProfile()
+    for (const raw of ['{bad', 'null', '{"version":1}', JSON.stringify({ ...source, version: 2 }),
+      JSON.stringify({ ...source, completedWordIds: 'apple' }), JSON.stringify({ ...source, xp: null })]) {
+      expect(() => parseProfileBackup(raw)).toThrow()
+    }
+    const legacy = { ...source, xp: 240, completedWordIds: ['circumspect'], mistakeWordIds: undefined }
+    const restored = parseProfileBackup('\uFEFF' + JSON.stringify(legacy))
+    expect(restored.xp).toBe(240)
+    expect(restored.completedWordIds).toEqual(['circumspect'])
+    expect(restored.mistakeWordIds).toEqual([])
+  })
+
   it('损坏 JSON 与过期版本安全回退', () => {
     expect(loadProfile('{bad json').xp).toBe(0)
     expect(loadProfile(JSON.stringify({ version: 0, xp: 999 })).xp).toBe(0)

@@ -248,7 +248,8 @@ export function getReviewBoard(progress: ReviewProgress[], wordsByRoot: Readonly
   const entries: Array<{ rootId: string; due: boolean; word: WordCore }> = []
   const seenMeanings = new Set<string>()
   for (const item of candidates.slice(0, limit)) {
-    const word = pickNextWord(item.morphemeId, item.testedWordIds, wordsByRoot)
+    const family = wordsByRoot.get(item.morphemeId)
+    const word = family?.find(w => item.testedWordIds.includes(w.id)) ?? family?.[0]
     if (!word || seenMeanings.has(word.modernMeaningCn)) continue
     seenMeanings.add(word.modernMeaningCn)
     entries.push({ rootId: item.morphemeId, due: dueIds.has(item.morphemeId), word })
@@ -289,7 +290,7 @@ export function getReviewQueue(
   return progress
     .filter((item) => {
       if (item.state === 'new' || item.state === 'mastered') return false
-      if (item.state === 'learning') return true
+      if (item.state === 'learning' && !item.dueAt) return true
       return Boolean(item.dueAt) && new Date(item.dueAt!).getTime() <= now.getTime()
     })
     .sort((a, b) => {
@@ -323,14 +324,40 @@ export function calculateCaseReward(run: CaseRun) {
   }
 }
 
-export function applyIncorrectAttempt(profile: PlayerProfile, word: Word, getMorpheme: (id: string) => Morpheme, now = new Date()): PlayerProfile {
-  const rootId = getRootId(word, getMorpheme)
-  const mistakeWordIds = profile.mistakeWordIds.includes(word.id)
-    ? profile.mistakeWordIds
-    : [...profile.mistakeWordIds, word.id]
+/** 以本地自然日记独立回忆。错后同题订正不计，同日反复做题最多记一次。 */
+export function recordRecall(profile: PlayerProfile, id: string, independent: boolean, now = new Date()): PlayerProfile {
+  const last = profile.wordMemory?.[id]
+  const today = getLocalDayKey(now)
+  if (independent && last?.lastCorrectDay === today) return profile
+  const streak = independent ? (last?.streak ?? 0) + 1 : 0
+  const due = new Date(now)
+  if (independent) {
+    due.setDate(due.getDate() + [0, 1, 3, 7, 14, 30][Math.min(streak, 5)])
+    due.setHours(0, 0, 0, 0)
+  }
+  const mistakes = new Set(profile.mistakeWordIds)
+  if (!independent) mistakes.add(id)
+  if (streak >= 2) mistakes.delete(id)
   return {
     ...profile,
-    mistakeWordIds,
+    mistakeWordIds: [...mistakes],
+    wordMemory: { ...profile.wordMemory, [id]: { streak, dueAt: due.toISOString(), lastCorrectDay: independent ? today : null } },
+  }
+}
+
+export function dueWords(profile: PlayerProfile, now = new Date()) {
+  const weak = new Set(profile.mistakeWordIds)
+  const due = new Map(Object.entries(profile.wordMemory ?? {}).map(([id, r]) => [id, Date.parse(r.dueAt)]))
+  for (const id of weak) if (!due.has(id)) due.set(id, 0)
+  return [...due].filter(([, time]) => time <= now.getTime())
+    .sort(([a, x], [b, y]) => Number(weak.has(b)) - Number(weak.has(a)) || x - y)
+    .map(([id]) => id)
+}
+
+export function applyIncorrectAttempt(profile: PlayerProfile, word: Word, getMorpheme: (id: string) => Morpheme, now = new Date()): PlayerProfile {
+  const rootId = getRootId(word, getMorpheme)
+  return {
+    ...recordRecall(profile, word.id, false, now),
     progress: profile.progress.map((item) => item.morphemeId === rootId ? updateProgress(item, word, false, now) : item),
   }
 }
@@ -339,7 +366,9 @@ export function applyCompletedCase(profile: PlayerProfile, run: CaseRun, word: W
   const rootId = getRootId(word, getMorpheme)
   const current = profile.progress.find((item) => item.morphemeId === rootId)
   if (!current) return { profile, reward: { ...calculateCaseReward(run), stabilityBefore: 0, stabilityAfter: 0, stabilityBand: 'building' } }
-  const next = updateProgress(current, word, true, now)
+  // 首次答错时 applyIncorrectAttempt 已经结算过本题的词根熟练度和复习时间。
+  // 当场订正仍有完成奖励，但不能再记一次独立答对。
+  const next = run.hadMistake ? current : updateProgress(current, word, true, now)
   const reward = calculateCaseReward(run)
   const nextProfile: PlayerProfile = {
     ...profile,
@@ -347,11 +376,9 @@ export function applyCompletedCase(profile: PlayerProfile, run: CaseRun, word: W
     insightPoints: profile.insightPoints + reward.insightPoints,
     progress: profile.progress.map((item) => item.morphemeId === rootId ? next : item),
     completedWordIds: [...new Set([...profile.completedWordIds, word.id])],
-    // 学对一次即移出错词本：错词本只留「还需要巩固」的词。
-    mistakeWordIds: profile.mistakeWordIds.filter((id) => id !== word.id),
     activityDays: [...new Set([...profile.activityDays, getLocalDayKey(now)])],
   }
-  return { profile: nextProfile, reward: { ...reward, stabilityBefore: current.stability, stabilityAfter: next.stability, stabilityBand: getStabilityBand(next.stability).key } }
+  return { profile: recordRecall(nextProfile, word.id, !run.hadMistake, now), reward: { ...reward, stabilityBefore: current.stability, stabilityAfter: next.stability, stabilityBand: getStabilityBand(next.stability).key } }
 }
 
 /**

@@ -31,8 +31,8 @@ function BuildArt() {
     <div className="art-cards">
       <span className="art-card c1">circum-<small>周围</small></span>
       <span className="art-card c2">spect<small>看</small></span>
-      <span className="art-card dim">pre-<small>前、预先</small></span>
-      <span className="art-card dim">spic<small>长得像，但不是</small></span>
+      <span className="art-card">pre-<small>前、预先</small></span>
+      <span className="art-card">port<small>携带</small></span>
     </div>
   </div>
 }
@@ -60,28 +60,28 @@ const STEPS = [
     key: 'why',
     eyebrow: '为什么这样背',
     title: '先看字面画面，再看今天的意思。',
-    body: '英语单词大多由前缀、词根、后缀拼出来。circumspect 拆开是「周围 + 看」，画面是「从四周看」——所以它今天的意思是「谨慎」。记住画面，比死背中文快。',
+    body: '有些长词可以从结构入手。circumspect 拆开是「周围 + 看」，画面是「从四周看」——所以它今天的意思是「谨慎」。记住画面，比死背中文快。',
     art: <SplitArt />,
   },
   {
     key: 'build',
     eyebrow: '第一步 · 拼单词',
     title: '从卡片里点出这个词的组成部分。',
-    body: '按从左到右的顺序点卡片，放进上面的方框。卡片里有几张是干扰项，长得像但不是这个词的一部分。点错了原地提示，不跳页。',
+    body: '按顺序点卡片，填满自动检查。点格子就能撤回，拼错时只需补齐空位。复合词也能这样练。',
     art: <BuildArt />,
   },
   {
     key: 'forge',
     eyebrow: '第二步 · 猜词义',
     title: '把各部分的意思连起来，猜它今天的意思。',
-    body: '拼完之后，屏幕上会给你三个意思。别急着选，先在心里把刚才那个字面画面说一遍，再挑最接近的。选错了可以原地重选。',
+    body: '点选意思后立即看反馈。没有拆分的词，先选词义，再听发音、回忆拼写。',
     art: <ForgeArt />,
   },
   {
     key: 'reward',
     eyebrow: '第三步 · 看结果',
-    title: '词根的熟练度往上涨，复习安排也跟着走。',
-    body: '每学一个词，涨的不是这个词本身，而是它带的那个词根。词根熟练度低了就会排进「复习」——复习是把词和意思配起来，不用重走一遍三步。',
+    title: '每轮结束，看看哪些词还需要巩固。',
+    body: '单词和词根分别安排复习。错词当场改对后会继续保留，在两个不同的日期独立答对后才移出错词本。',
     art: <RewardArt />,
   },
 ]
@@ -105,7 +105,7 @@ export default function HelpOverlay({ onFinish, onClose }: { onFinish: () => voi
     <div className="help-modal" role="dialog" aria-modal="true" aria-labelledby="help-title">
       <div className="help-head">
         <span className="eyebrow">{step.eyebrow}</span>
-        <button className="help-skip" onClick={onClose}>直接开始</button>
+        <button className="help-skip" onClick={onClose}>跳过介绍</button>
       </div>
       {step.art}
       <h2 id="help-title">{step.title}</h2>
